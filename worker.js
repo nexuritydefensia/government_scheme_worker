@@ -2,7 +2,6 @@
 function jsonResponse(data, status, origin) {
   return new Response(JSON.stringify(data), {
     status,
-    
     headers: {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": origin,
@@ -15,10 +14,10 @@ function jsonResponse(data, status, origin) {
 }
 
 export default {
+
   async fetch(request, env) {
 
     const allowedOrigin = env.ALLOWED_ORIGIN;
-
     const origin = request.headers.get("Origin");
 
     if (!allowedOrigin || origin !== allowedOrigin) {
@@ -37,8 +36,10 @@ export default {
       });
     }
 
-    if (request.method !== "POST" ||
-        new URL(request.url).pathname !== "/api/register") {
+    if (
+      request.method !== "POST" ||
+      new URL(request.url).pathname !== "/api/register"
+    ) {
       return jsonResponse(
         { error: "Invalid API endpoint" },
         404,
@@ -62,19 +63,28 @@ export default {
         location
       } = data;
 
+      // --------------------------------
+      // FORM VALIDATION
+      // --------------------------------
+
       if (
         typeof guardianName !== "string" ||
         guardianName.trim().length < 2 ||
         guardianName.length > 80 ||
+
         typeof phone !== "string" ||
         !/^[6-9][0-9]{9}$/.test(phone) ||
+
         typeof district !== "string" ||
         district.length > 50 ||
+
         typeof address !== "string" ||
         address.trim().length < 5 ||
         address.length > 500 ||
+
         typeof education !== "string" ||
         education.length > 60 ||
+
         dataConsent !== true ||
         guardianConsent !== true
       ) {
@@ -85,45 +95,44 @@ export default {
         );
       }
 
-      let latitude = null;
-      let longitude = null;
-      let accuracy = null;
+      // --------------------------------
+      // GPS REQUIRED
+      // --------------------------------
 
-      if (gpsConsent === true) {
-
-        if (!location ||
-            typeof location.latitude !== "number" ||
-            typeof location.longitude !== "number" ||
-            typeof location.accuracy !== "number" ||
-            !Number.isFinite(location.latitude) ||
-            !Number.isFinite(location.longitude) ||
-            !Number.isFinite(location.accuracy) ||
-            location.latitude < -90 ||
-            location.latitude > 90 ||
-            location.longitude < -180 ||
-            location.longitude > 180 ||
-            location.accuracy < 0 ||
-            location.accuracy > 100000) {
-
-          return jsonResponse(
-            { error: "சரியான GPS இருப்பிட விவரங்களை வழங்கவும்." },
-            400,
-            allowedOrigin
-          );
-        }
-
-        latitude = location.latitude;
-        longitude = location.longitude;
-        accuracy = location.accuracy;
-
-      } else if (gpsConsent !== false) {
-
+      if (gpsConsent !== true || !location) {
         return jsonResponse(
-          { error: "GPS ஒப்புதல் விவரம் தவறானது." },
+          { error: "GPS இருப்பிட அனுமதி மற்றும் இருப்பிட விவரங்கள் தேவை." },
           400,
           allowedOrigin
         );
       }
+
+      if (
+        typeof location.latitude !== "number" ||
+        typeof location.longitude !== "number" ||
+        typeof location.accuracy !== "number" ||
+
+        !Number.isFinite(location.latitude) ||
+        !Number.isFinite(location.longitude) ||
+        !Number.isFinite(location.accuracy) ||
+
+        location.latitude < -90 ||
+        location.latitude > 90 ||
+        location.longitude < -180 ||
+        location.longitude > 180 ||
+        location.accuracy < 0 ||
+        location.accuracy > 100000
+      ) {
+        return jsonResponse(
+          { error: "சரியான GPS இருப்பிட விவரங்களை வழங்கவும்." },
+          400,
+          allowedOrigin
+        );
+      }
+
+      // --------------------------------
+      // DATABASE INSERT
+      // --------------------------------
 
       const result = await env.DB.prepare(`
         INSERT INTO registrations (
@@ -141,31 +150,40 @@ export default {
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
+
         guardianName.trim(),
         phone,
         district,
         address.trim(),
         education,
+
         1,
         1,
-        gpsConsent ? 1 : 0,
-        latitude,
-        longitude,
-        accuracy
+        1,
+
+        location.latitude,
+        location.longitude,
+        location.accuracy
+
       ).run();
 
       return jsonResponse({
         success: true,
         registrationId: result.meta.last_row_id,
         message: "Registration successful"
+
       }, 201, allowedOrigin);
 
     } catch (error) {
+
+      console.error("Registration API error:", error);
 
       return jsonResponse({
         error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்."
       }, 500, allowedOrigin);
 
     }
+
   }
+
 };
