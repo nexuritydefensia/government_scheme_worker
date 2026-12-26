@@ -21,8 +21,9 @@ function jsonResponse(data, status, origin) {
 
 }
 
+
 // =====================================
-// CLOUDFLARE WORKER
+// WORKER
 // =====================================
 
 export default {
@@ -32,42 +33,23 @@ export default {
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("Origin");
 
-    // =================================
-    // CHECK ORIGIN
-    // =================================
-
     if (!allowedOrigin || origin !== allowedOrigin) {
-
-      return new Response("Forbidden", {
-        status: 403
-      });
-
+      return new Response("Forbidden", { status: 403 });
     }
-
-    // =================================
-    // CORS
-    // =================================
 
     if (request.method === "OPTIONS") {
 
       return new Response(null, {
-
         status: 204,
-
         headers: {
           "Access-Control-Allow-Origin": allowedOrigin,
           "Access-Control-Allow-Methods": "POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type",
           "Vary": "Origin"
         }
-
       });
 
     }
-
-    // =================================
-    // API ENDPOINT
-    // =================================
 
     const pathname = new URL(request.url).pathname;
 
@@ -89,6 +71,7 @@ export default {
       const data = await request.json();
 
       const {
+        schemeName,
         guardianName = "",
         phone = "",
         ageGroup = "",
@@ -102,9 +85,16 @@ export default {
         location
       } = data;
 
+
       // =================================
       // ALLOWED VALUES
       // =================================
+
+      const allowedSchemes = [
+        "Annan Seer Thittam",
+        "Thaimaaman Thanga Mothiram",
+        "Other Welfare Enquiry"
+      ];
 
       const allowedAgeGroups = [
         "",
@@ -123,16 +113,18 @@ export default {
         "Prefer not to say"
       ];
 
+
       // =================================
-      // VALIDATE OPTIONAL TEXT FIELDS
+      // VALIDATE
       // =================================
 
-      const validText =
-        (value, maxLength) =>
-          typeof value === "string" &&
-          value.length <= maxLength;
+      const validText = (value, max) =>
+        typeof value === "string" &&
+        value.length <= max;
 
       if (
+
+        !allowedSchemes.includes(schemeName) ||
 
         !validText(guardianName, 80) ||
         !validText(phone, 10) ||
@@ -145,17 +137,17 @@ export default {
 
       ) {
 
-        return jsonResponse({
-
-          error: "Please check the information you entered."
-
-        }, 400, allowedOrigin);
+        return jsonResponse(
+          { error: "தயவுசெய்து சரியான விவரங்களை உள்ளிடவும்." },
+          400,
+          allowedOrigin
+        );
 
       }
 
+
       // =================================
       // PHONE VALIDATION
-      // OPTIONAL
       // =================================
 
       if (
@@ -163,13 +155,14 @@ export default {
         !/^[6-9][0-9]{9}$/.test(phone)
       ) {
 
-        return jsonResponse({
-
-          error: "Please enter a valid mobile number."
-
-        }, 400, allowedOrigin);
+        return jsonResponse(
+          { error: "சரியான மொபைல் எண்ணை உள்ளிடவும்." },
+          400,
+          allowedOrigin
+        );
 
       }
+
 
       // =================================
       // CONSENT VALIDATION
@@ -180,16 +173,17 @@ export default {
         guardianConsent !== true
       ) {
 
-        return jsonResponse({
-
-          error: "Required privacy and applicant/guardian consent is missing."
-
-        }, 400, allowedOrigin);
+        return jsonResponse(
+          { error: "தேவையான ஒப்புதல்களை வழங்கவும்." },
+          400,
+          allowedOrigin
+        );
 
       }
 
+
       // =================================
-      // GPS IS OPTIONAL
+      // GPS VALIDATION
       // =================================
 
       let latitude = null;
@@ -201,11 +195,11 @@ export default {
 
         if (!location) {
 
-          return jsonResponse({
-
-            error: "GPS location information is missing."
-
-          }, 400, allowedOrigin);
+          return jsonResponse(
+            { error: "GPS விவரங்கள் கிடைக்கவில்லை." },
+            400,
+            allowedOrigin
+          );
 
         }
 
@@ -230,11 +224,11 @@ export default {
 
         ) {
 
-          return jsonResponse({
-
-            error: "Invalid GPS coordinates."
-
-          }, 400, allowedOrigin);
+          return jsonResponse(
+            { error: "சரியான GPS விவரங்களை வழங்கவும்." },
+            400,
+            allowedOrigin
+          );
 
         }
 
@@ -244,15 +238,8 @@ export default {
 
         savedGpsConsent = 1;
 
-      } else if (location !== null && location !== undefined) {
-
-        return jsonResponse({
-
-          error: "Location was provided without GPS consent."
-
-        }, 400, allowedOrigin);
-
       }
+
 
       // =================================
       // DATABASE INSERT
@@ -262,6 +249,7 @@ export default {
 
         INSERT INTO registrations (
 
+          scheme_name,
           guardian_name,
           phone,
           age_group,
@@ -269,21 +257,20 @@ export default {
           district,
           address,
           education,
-
           data_consent,
           guardian_consent,
           gps_consent,
-
           latitude,
           longitude,
           accuracy
 
         )
 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
       `).bind(
 
+        schemeName,
         guardianName.trim(),
         phone,
         ageGroup,
@@ -302,6 +289,7 @@ export default {
 
       ).run();
 
+
       // =================================
       // SUCCESS
       // =================================
@@ -314,7 +302,7 @@ export default {
 
         gpsSaved: savedGpsConsent === 1,
 
-        message: "Inquiry submitted successfully."
+        message: "விசாரணை வெற்றிகரமாகப் பதிவு செய்யப்பட்டது."
 
       }, 201, allowedOrigin);
 
@@ -322,11 +310,11 @@ export default {
 
       console.error("Registration API error:", error);
 
-      return jsonResponse({
-
-        error: "Server error. Please try again later."
-
-      }, 500, allowedOrigin);
+      return jsonResponse(
+        { error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்." },
+        500,
+        allowedOrigin
+      );
 
     }
 
