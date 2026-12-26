@@ -1,9 +1,12 @@
+// =====================================
+// JSON RESPONSE
+// =====================================
 
 function jsonResponse(data, status, origin) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      "Content-Type": "application/json",
+      "Content-Type": "application/json; charset=UTF-8",
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Methods": "POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
@@ -12,6 +15,10 @@ function jsonResponse(data, status, origin) {
     }
   });
 }
+
+// =====================================
+// CLOUDFLARE WORKER
+// =====================================
 
 export default {
 
@@ -24,7 +31,12 @@ export default {
       return new Response("Forbidden", { status: 403 });
     }
 
+    // =================================
+    // CORS PREFLIGHT
+    // =================================
+
     if (request.method === "OPTIONS") {
+
       return new Response(null, {
         status: 204,
         headers: {
@@ -36,9 +48,15 @@ export default {
       });
     }
 
+    // =================================
+    // ENDPOINT VALIDATION
+    // =================================
+
+    const pathname = new URL(request.url).pathname;
+
     if (
       request.method !== "POST" ||
-      new URL(request.url).pathname !== "/api/register"
+      pathname !== "/api/register"
     ) {
       return jsonResponse(
         { error: "Invalid API endpoint" },
@@ -47,6 +65,10 @@ export default {
       );
     }
 
+    // =================================
+    // REQUEST PROCESSING
+    // =================================
+
     try {
 
       const data = await request.json();
@@ -54,6 +76,8 @@ export default {
       const {
         guardianName,
         phone,
+        ageGroup,
+        gender,
         district,
         address,
         education,
@@ -63,19 +87,39 @@ export default {
         location
       } = data;
 
-      // --------------------------------
-      // FORM VALIDATION
-      // --------------------------------
+      // =================================
+      // BASIC FIELD VALIDATION
+      // =================================
+
+      const allowedAgeGroups = [
+        "Baby (0-2 years)",
+        "Child (3-12 years)",
+        "Teenager (13-17 years)",
+        "Adult (18-59 years)",
+        "Senior Citizen (60+ years)"
+      ];
+
+      const allowedGenders = [
+        "Male",
+        "Female",
+        "Other",
+        "Prefer not to say"
+      ];
 
       if (
         typeof guardianName !== "string" ||
         guardianName.trim().length < 2 ||
-        guardianName.length > 80 ||
+        guardianName.trim().length > 80 ||
 
         typeof phone !== "string" ||
         !/^[6-9][0-9]{9}$/.test(phone) ||
 
+        !allowedAgeGroups.includes(ageGroup) ||
+
+        !allowedGenders.includes(gender) ||
+
         typeof district !== "string" ||
+        district.trim().length < 2 ||
         district.length > 50 ||
 
         typeof address !== "string" ||
@@ -83,61 +127,89 @@ export default {
         address.length > 500 ||
 
         typeof education !== "string" ||
+        education.length < 2 ||
         education.length > 60 ||
 
         dataConsent !== true ||
         guardianConsent !== true
       ) {
+
         return jsonResponse(
-          { error: "தயவுசெய்து சரியான விவரங்களை உள்ளிடவும்." },
+          {
+            error: "தயவுசெய்து சரியான விவரங்களை உள்ளிடவும்."
+          },
           400,
           allowedOrigin
         );
       }
 
-      // --------------------------------
-      // GPS REQUIRED
-      // --------------------------------
+      // =================================
+      // GPS VALIDATION
+      // GPS IS OPTIONAL
+      // =================================
 
-      if (gpsConsent !== true || !location) {
-        return jsonResponse(
-          { error: "GPS இருப்பிட அனுமதி மற்றும் இருப்பிட விவரங்கள் தேவை." },
-          400,
-          allowedOrigin
-        );
+      let latitude = null;
+      let longitude = null;
+      let accuracy = null;
+      let savedGpsConsent = 0;
+
+      if (gpsConsent === true) {
+
+        if (!location) {
+
+          return jsonResponse(
+            {
+              error: "GPS இருப்பிட விவரங்கள் கிடைக்கவில்லை."
+            },
+            400,
+            allowedOrigin
+          );
+        }
+
+        if (
+          typeof location.latitude !== "number" ||
+          typeof location.longitude !== "number" ||
+          typeof location.accuracy !== "number" ||
+
+          !Number.isFinite(location.latitude) ||
+          !Number.isFinite(location.longitude) ||
+          !Number.isFinite(location.accuracy) ||
+
+          location.latitude < -90 ||
+          location.latitude > 90 ||
+
+          location.longitude < -180 ||
+          location.longitude > 180 ||
+
+          location.accuracy < 0 ||
+          location.accuracy > 100000
+        ) {
+
+          return jsonResponse(
+            {
+              error: "சரியான GPS இருப்பிட விவரங்களை வழங்கவும்."
+            },
+            400,
+            allowedOrigin
+          );
+        }
+
+        latitude = location.latitude;
+        longitude = location.longitude;
+        accuracy = location.accuracy;
+        savedGpsConsent = 1;
       }
 
-      if (
-        typeof location.latitude !== "number" ||
-        typeof location.longitude !== "number" ||
-        typeof location.accuracy !== "number" ||
-
-        !Number.isFinite(location.latitude) ||
-        !Number.isFinite(location.longitude) ||
-        !Number.isFinite(location.accuracy) ||
-
-        location.latitude < -90 ||
-        location.latitude > 90 ||
-        location.longitude < -180 ||
-        location.longitude > 180 ||
-        location.accuracy < 0 ||
-        location.accuracy > 100000
-      ) {
-        return jsonResponse(
-          { error: "சரியான GPS இருப்பிட விவரங்களை வழங்கவும்." },
-          400,
-          allowedOrigin
-        );
-      }
-
-      // --------------------------------
+      // =================================
       // DATABASE INSERT
-      // --------------------------------
+      // =================================
 
       const result = await env.DB.prepare(`
         INSERT INTO registrations (
           guardian_name,
           phone,
+          age_group,
+          gender,
           district,
           address,
           education,
@@ -148,42 +220,53 @@ export default {
           longitude,
           accuracy
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).bind(
 
         guardianName.trim(),
         phone,
-        district,
+        ageGroup,
+        gender,
+        district.trim(),
         address.trim(),
         education,
 
         1,
         1,
-        1,
+        savedGpsConsent,
 
-        location.latitude,
-        location.longitude,
-        location.accuracy
+        latitude,
+        longitude,
+        accuracy
 
       ).run();
 
-      return jsonResponse({
-        success: true,
-        registrationId: result.meta.last_row_id,
-        message: "Registration successful"
+      // =================================
+      // SUCCESS RESPONSE
+      // =================================
 
-      }, 201, allowedOrigin);
+      return jsonResponse(
+        {
+          success: true,
+          registrationId: result.meta.last_row_id,
+          message: "விசாரணை வெற்றிகரமாகப் பதிவு செய்யப்பட்டது."
+        },
+        201,
+        allowedOrigin
+      );
 
     } catch (error) {
 
       console.error("Registration API error:", error);
 
-      return jsonResponse({
-        error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்."
-      }, 500, allowedOrigin);
-
+      return jsonResponse(
+        {
+          error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்."
+        },
+        500,
+        allowedOrigin
+      );
     }
 
   }
-
 };
