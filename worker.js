@@ -3,8 +3,11 @@
 // =====================================
 
 function jsonResponse(data, status, origin) {
+
   return new Response(JSON.stringify(data), {
+
     status,
+
     headers: {
       "Content-Type": "application/json; charset=UTF-8",
       "Access-Control-Allow-Origin": origin,
@@ -13,7 +16,9 @@ function jsonResponse(data, status, origin) {
       "Vary": "Origin",
       "Cache-Control": "no-store"
     }
+
   });
+
 }
 
 // =====================================
@@ -27,29 +32,41 @@ export default {
     const allowedOrigin = env.ALLOWED_ORIGIN;
     const origin = request.headers.get("Origin");
 
+    // =================================
+    // CHECK ORIGIN
+    // =================================
+
     if (!allowedOrigin || origin !== allowedOrigin) {
-      return new Response("Forbidden", { status: 403 });
+
+      return new Response("Forbidden", {
+        status: 403
+      });
+
     }
 
     // =================================
-    // CORS PREFLIGHT
+    // CORS
     // =================================
 
     if (request.method === "OPTIONS") {
 
       return new Response(null, {
+
         status: 204,
+
         headers: {
           "Access-Control-Allow-Origin": allowedOrigin,
           "Access-Control-Allow-Methods": "POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type",
           "Vary": "Origin"
         }
+
       });
+
     }
 
     // =================================
-    // ENDPOINT VALIDATION
+    // API ENDPOINT
     // =================================
 
     const pathname = new URL(request.url).pathname;
@@ -58,29 +75,27 @@ export default {
       request.method !== "POST" ||
       pathname !== "/api/register"
     ) {
+
       return jsonResponse(
-        { error: "Invalid API endpoint" },
+        { error: "Invalid API endpoint." },
         404,
         allowedOrigin
       );
-    }
 
-    // =================================
-    // REQUEST PROCESSING
-    // =================================
+    }
 
     try {
 
       const data = await request.json();
 
       const {
-        guardianName,
-        phone,
-        ageGroup,
-        gender,
-        district,
-        address,
-        education,
+        guardianName = "",
+        phone = "",
+        ageGroup = "",
+        gender = "",
+        district = "",
+        address = "",
+        education = "",
         dataConsent,
         guardianConsent,
         gpsConsent,
@@ -88,10 +103,11 @@ export default {
       } = data;
 
       // =================================
-      // BASIC FIELD VALIDATION
+      // ALLOWED VALUES
       // =================================
 
       const allowedAgeGroups = [
+        "",
         "Baby (0-2 years)",
         "Child (3-12 years)",
         "Teenager (13-17 years)",
@@ -100,51 +116,79 @@ export default {
       ];
 
       const allowedGenders = [
+        "",
         "Male",
         "Female",
         "Other",
         "Prefer not to say"
       ];
 
-      if (
-        typeof guardianName !== "string" ||
-        guardianName.trim().length < 2 ||
-        guardianName.trim().length > 80 ||
+      // =================================
+      // VALIDATE OPTIONAL TEXT FIELDS
+      // =================================
 
-        typeof phone !== "string" ||
-        !/^[6-9][0-9]{9}$/.test(phone) ||
+      const validText =
+        (value, maxLength) =>
+          typeof value === "string" &&
+          value.length <= maxLength;
+
+      if (
+
+        !validText(guardianName, 80) ||
+        !validText(phone, 10) ||
+        !validText(district, 50) ||
+        !validText(address, 500) ||
+        !validText(education, 60) ||
 
         !allowedAgeGroups.includes(ageGroup) ||
+        !allowedGenders.includes(gender)
 
-        !allowedGenders.includes(gender) ||
+      ) {
 
-        typeof district !== "string" ||
-        district.trim().length < 2 ||
-        district.length > 50 ||
+        return jsonResponse({
 
-        typeof address !== "string" ||
-        address.trim().length < 5 ||
-        address.length > 500 ||
+          error: "Please check the information you entered."
 
-        typeof education !== "string" ||
-        education.length < 2 ||
-        education.length > 60 ||
+        }, 400, allowedOrigin);
 
+      }
+
+      // =================================
+      // PHONE VALIDATION
+      // OPTIONAL
+      // =================================
+
+      if (
+        phone !== "" &&
+        !/^[6-9][0-9]{9}$/.test(phone)
+      ) {
+
+        return jsonResponse({
+
+          error: "Please enter a valid mobile number."
+
+        }, 400, allowedOrigin);
+
+      }
+
+      // =================================
+      // CONSENT VALIDATION
+      // =================================
+
+      if (
         dataConsent !== true ||
         guardianConsent !== true
       ) {
 
-        return jsonResponse(
-          {
-            error: "தயவுசெய்து சரியான விவரங்களை உள்ளிடவும்."
-          },
-          400,
-          allowedOrigin
-        );
+        return jsonResponse({
+
+          error: "Required privacy and applicant/guardian consent is missing."
+
+        }, 400, allowedOrigin);
+
       }
 
       // =================================
-      // GPS VALIDATION
       // GPS IS OPTIONAL
       // =================================
 
@@ -157,16 +201,16 @@ export default {
 
         if (!location) {
 
-          return jsonResponse(
-            {
-              error: "GPS இருப்பிட விவரங்கள் கிடைக்கவில்லை."
-            },
-            400,
-            allowedOrigin
-          );
+          return jsonResponse({
+
+            error: "GPS location information is missing."
+
+          }, 400, allowedOrigin);
+
         }
 
         if (
+
           typeof location.latitude !== "number" ||
           typeof location.longitude !== "number" ||
           typeof location.accuracy !== "number" ||
@@ -183,21 +227,31 @@ export default {
 
           location.accuracy < 0 ||
           location.accuracy > 100000
+
         ) {
 
-          return jsonResponse(
-            {
-              error: "சரியான GPS இருப்பிட விவரங்களை வழங்கவும்."
-            },
-            400,
-            allowedOrigin
-          );
+          return jsonResponse({
+
+            error: "Invalid GPS coordinates."
+
+          }, 400, allowedOrigin);
+
         }
 
         latitude = location.latitude;
         longitude = location.longitude;
         accuracy = location.accuracy;
+
         savedGpsConsent = 1;
+
+      } else if (location !== null && location !== undefined) {
+
+        return jsonResponse({
+
+          error: "Location was provided without GPS consent."
+
+        }, 400, allowedOrigin);
+
       }
 
       // =================================
@@ -205,7 +259,9 @@ export default {
       // =================================
 
       const result = await env.DB.prepare(`
+
         INSERT INTO registrations (
+
           guardian_name,
           phone,
           age_group,
@@ -213,14 +269,19 @@ export default {
           district,
           address,
           education,
+
           data_consent,
           guardian_consent,
           gps_consent,
+
           latitude,
           longitude,
           accuracy
+
         )
+
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
       `).bind(
 
         guardianName.trim(),
@@ -242,31 +303,33 @@ export default {
       ).run();
 
       // =================================
-      // SUCCESS RESPONSE
+      // SUCCESS
       // =================================
 
-      return jsonResponse(
-        {
-          success: true,
-          registrationId: result.meta.last_row_id,
-          message: "விசாரணை வெற்றிகரமாகப் பதிவு செய்யப்பட்டது."
-        },
-        201,
-        allowedOrigin
-      );
+      return jsonResponse({
+
+        success: true,
+
+        registrationId: result.meta.last_row_id,
+
+        gpsSaved: savedGpsConsent === 1,
+
+        message: "Inquiry submitted successfully."
+
+      }, 201, allowedOrigin);
 
     } catch (error) {
 
       console.error("Registration API error:", error);
 
-      return jsonResponse(
-        {
-          error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்."
-        },
-        500,
-        allowedOrigin
-      );
+      return jsonResponse({
+
+        error: "Server error. Please try again later."
+
+      }, 500, allowedOrigin);
+
     }
 
   }
+
 };
