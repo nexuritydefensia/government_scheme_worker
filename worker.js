@@ -1,307 +1,361 @@
-// =====================================
-// JSON RESPONSE
-// =====================================
+
+// ==========================================
+// Welfare Information Enquiry Center
+// Cloudflare Worker + D1
+// Mandatory GPS registration
+// ==========================================
+
+const ALLOWED_SCHEMES = [
+    "Annan Seer Thittam",
+    "Thaimaaman Thanga Mothiram",
+    "Other Welfare Enquiry"
+];
+
+const ALLOWED_AGE_GROUPS = [
+    "Baby (0-2 years)",
+    "Child (3-12 years)",
+    "Teenager (13-17 years)",
+    "Adult (18-59 years)",
+    "Senior Citizen (60+ years)"
+];
+
+const ALLOWED_GENDERS = [
+    "Male",
+    "Female",
+    "Other",
+    "Prefer not to say"
+];
+
+// ------------------------------------------
+// JSON response helper
+// ------------------------------------------
 
 function jsonResponse(data, status, origin) {
 
-  return new Response(JSON.stringify(data), {
+    return new Response(JSON.stringify(data), {
 
-    status,
+        status,
 
-    headers: {
-      "Content-Type": "application/json; charset=UTF-8",
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-      "Vary": "Origin",
-      "Cache-Control": "no-store"
-    }
-
-  });
-
+        headers: {
+            "Content-Type": "application/json",
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Vary": "Origin",
+            "Cache-Control": "no-store"
+        }
+    });
 }
 
-
-// =====================================
-// CLOUDFLARE WORKER
-// =====================================
+// ------------------------------------------
+// Main Worker
+// ------------------------------------------
 
 export default {
 
-  async fetch(request, env) {
+    async fetch(request, env) {
 
-    const allowedOrigin = env.ALLOWED_ORIGIN;
-    const origin = request.headers.get("Origin");
+        const allowedOrigin = env.ALLOWED_ORIGIN;
+        const requestOrigin = request.headers.get("Origin");
 
-    if (!allowedOrigin || origin !== allowedOrigin) {
-      return new Response("Forbidden", { status: 403 });
-    }
+        // Validate website origin
+        if (!allowedOrigin || requestOrigin !== allowedOrigin) {
 
-    if (request.method === "OPTIONS") {
-
-      return new Response(null, {
-
-        status: 204,
-
-        headers: {
-          "Access-Control-Allow-Origin": allowedOrigin,
-          "Access-Control-Allow-Methods": "POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type",
-          "Vary": "Origin"
+            return new Response(
+                JSON.stringify({
+                    success: false,
+                    message: "Origin not allowed."
+                }),
+                {
+                    status: 403,
+                    headers: {
+                        "Content-Type": "application/json"
+                    }
+                }
+            );
         }
 
-      });
+        // Handle CORS preflight
+        if (request.method === "OPTIONS") {
 
-    }
-
-    const pathname = new URL(request.url).pathname;
-
-    if (
-      request.method !== "POST" ||
-      pathname !== "/api/register"
-    ) {
-
-      return jsonResponse(
-        { error: "Invalid API endpoint." },
-        404,
-        allowedOrigin
-      );
-
-    }
-
-    try {
-
-      const data = await request.json();
-
-      const {
-        schemeName,
-        guardianName = "",
-        phone = "",
-        ageGroup = "",
-        gender = "",
-        district = "",
-        address = "",
-        education = "",
-        dataConsent,
-        guardianConsent,
-        gpsConsent,
-        location
-      } = data;
-
-      // =================================
-      // ALLOWED VALUES
-      // =================================
-
-      const allowedSchemes = [
-        "Annan Seer Thittam",
-        "Thaimaaman Thanga Mothiram",
-        "Other Welfare Enquiry"
-      ];
-
-      const allowedAgeGroups = [
-        "",
-        "Baby (0-2 years)",
-        "Child (3-12 years)",
-        "Teenager (13-17 years)",
-        "Adult (18-59 years)",
-        "Senior Citizen (60+ years)"
-      ];
-
-      const allowedGenders = [
-        "",
-        "Male",
-        "Female",
-        "Other",
-        "Prefer not to say"
-      ];
-
-      // =================================
-      // VALIDATE TEXT
-      // =================================
-
-      const validText = (value, max) =>
-        typeof value === "string" &&
-        value.length <= max;
-
-      if (
-
-        !allowedSchemes.includes(schemeName) ||
-
-        !validText(guardianName, 80) ||
-        !validText(phone, 10) ||
-        !validText(district, 50) ||
-        !validText(address, 500) ||
-        !validText(education, 60) ||
-
-        !allowedAgeGroups.includes(ageGroup) ||
-        !allowedGenders.includes(gender)
-
-      ) {
-
-        return jsonResponse(
-          { error: "தயவுசெய்து சரியான விவரங்களை உள்ளிடவும்." },
-          400,
-          allowedOrigin
-        );
-
-      }
-
-      // =================================
-      // PHONE VALIDATION
-      // =================================
-
-      if (
-        phone !== "" &&
-        !/^[6-9][0-9]{9}$/.test(phone)
-      ) {
-
-        return jsonResponse(
-          { error: "சரியான மொபைல் எண்ணை உள்ளிடவும்." },
-          400,
-          allowedOrigin
-        );
-
-      }
-
-      // =================================
-      // CONSENT VALIDATION
-      // =================================
-
-      if (
-        dataConsent !== true ||
-        guardianConsent !== true
-      ) {
-
-        return jsonResponse(
-          { error: "தேவையான ஒப்புதல்களை வழங்கவும்." },
-          400,
-          allowedOrigin
-        );
-
-      }
-
-      // =================================
-      // GPS OPTIONAL
-      // =================================
-
-      let latitude = null;
-      let longitude = null;
-      let accuracy = null;
-      let savedGpsConsent = 0;
-
-      if (
-        gpsConsent === true &&
-        location !== null &&
-        location !== undefined
-      ) {
-
-        if (
-
-          typeof location.latitude === "number" &&
-          typeof location.longitude === "number" &&
-          typeof location.accuracy === "number" &&
-
-          Number.isFinite(location.latitude) &&
-          Number.isFinite(location.longitude) &&
-          Number.isFinite(location.accuracy) &&
-
-          location.latitude >= -90 &&
-          location.latitude <= 90 &&
-
-          location.longitude >= -180 &&
-          location.longitude <= 180 &&
-
-          location.accuracy >= 0 &&
-          location.accuracy <= 100000
-
-        ) {
-
-          latitude = location.latitude;
-          longitude = location.longitude;
-          accuracy = location.accuracy;
-
-          savedGpsConsent = 1;
-
+            return new Response(null, {
+                status: 204,
+                headers: {
+                    "Access-Control-Allow-Origin": allowedOrigin,
+                    "Access-Control-Allow-Methods": "POST, OPTIONS",
+                    "Access-Control-Allow-Headers": "Content-Type",
+                    "Access-Control-Max-Age": "86400",
+                    "Vary": "Origin"
+                }
+            });
         }
 
-      }
+        const url = new URL(request.url);
 
-      // =================================
-      // DATABASE INSERT
-      // =================================
+        // Only allow registration endpoint
+        if (url.pathname !== "/api/register") {
 
-      const result = await env.DB.prepare(`
+            return jsonResponse({
+                success: false,
+                message: "API endpoint not found."
+            }, 404, allowedOrigin);
+        }
 
-        INSERT INTO registrations (
+        // Only POST allowed
+        if (request.method !== "POST") {
 
-          scheme_name,
-          guardian_name,
-          phone,
-          age_group,
-          gender,
-          district,
-          address,
-          education,
-          data_consent,
-          guardian_consent,
-          gps_consent,
-          latitude,
-          longitude,
-          accuracy
+            return jsonResponse({
+                success: false,
+                message: "Method not allowed."
+            }, 405, allowedOrigin);
+        }
 
-        )
+        try {
 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            // Check D1 binding
+            if (!env.DB) {
 
-      `).bind(
+                throw new Error("D1 database binding DB is missing.");
+            }
 
-        schemeName,
-        guardianName.trim(),
-        phone,
-        ageGroup,
-        gender,
-        district.trim(),
-        address.trim(),
-        education,
+            // Parse request
+            const data = await request.json();
 
-        1,
-        1,
-        savedGpsConsent,
+            const {
+                schemeName,
+                guardianName,
+                phone,
+                ageGroup,
+                gender,
+                district,
+                address,
+                education,
+                dataConsent,
+                guardianConsent,
+                gpsConsent,
+                location
+            } = data;
 
-        latitude,
-        longitude,
-        accuracy
+            // ----------------------------------
+            // Scheme validation
+            // ----------------------------------
 
-      ).run();
+            if (!ALLOWED_SCHEMES.includes(schemeName)) {
 
-      // =================================
-      // SUCCESS
-      // =================================
+                return jsonResponse({
+                    success: false,
+                    message: "Please select a valid welfare scheme."
+                }, 400, allowedOrigin);
+            }
 
-      return jsonResponse({
+            // ----------------------------------
+            // Guardian name validation
+            // ----------------------------------
 
-        success: true,
+            if (
+                typeof guardianName !== "string" ||
+                guardianName.trim().length < 2 ||
+                guardianName.trim().length > 80
+            ) {
 
-        registrationId: result.meta.last_row_id,
+                return jsonResponse({
+                    success: false,
+                    message: "Please enter a valid guardian name."
+                }, 400, allowedOrigin);
+            }
 
-        gpsSaved: savedGpsConsent === 1,
+            // ----------------------------------
+            // Phone validation
+            // ----------------------------------
 
-        message: "விசாரணை விவரங்கள் வெற்றிகரமாகச் சேமிக்கப்பட்டன."
+            if (
+                typeof phone !== "string" ||
+                !/^[6-9][0-9]{9}$/.test(phone.trim())
+            ) {
 
-      }, 201, allowedOrigin);
+                return jsonResponse({
+                    success: false,
+                    message: "Please enter a valid 10-digit mobile number."
+                }, 400, allowedOrigin);
+            }
 
-    } catch (error) {
+            // ----------------------------------
+            // Age group validation
+            // ----------------------------------
 
-      console.error("Registration API error:", error);
+            if (!ALLOWED_AGE_GROUPS.includes(ageGroup)) {
 
-      return jsonResponse({
+                return jsonResponse({
+                    success: false,
+                    message: "Please select a valid age group."
+                }, 400, allowedOrigin);
+            }
 
-        error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்."
+            // ----------------------------------
+            // Gender validation
+            // ----------------------------------
 
-      }, 500, allowedOrigin);
+            if (!ALLOWED_GENDERS.includes(gender)) {
 
+                return jsonResponse({
+                    success: false,
+                    message: "Please select a valid gender."
+                }, 400, allowedOrigin);
+            }
+
+            // ----------------------------------
+            // District validation
+            // ----------------------------------
+
+            if (
+                typeof district !== "string" ||
+                district.trim().length < 2 ||
+                district.trim().length > 50
+            ) {
+
+                return jsonResponse({
+                    success: false,
+                    message: "Please enter a valid district."
+                }, 400, allowedOrigin);
+            }
+
+            // ----------------------------------
+            // Optional text fields
+            // ----------------------------------
+
+            const safeAddress =
+                typeof address === "string" ? address.trim() : "";
+
+            const safeEducation =
+                typeof education === "string" ? education.trim() : "";
+
+            if (safeAddress.length > 500 || safeEducation.length > 60) {
+
+                return jsonResponse({
+                    success: false,
+                    message: "One or more fields are too long."
+                }, 400, allowedOrigin);
+            }
+
+            // ----------------------------------
+            // Consent validation
+            // ----------------------------------
+
+            if (dataConsent !== true) {
+
+                return jsonResponse({
+                    success: false,
+                    message: "Data consent is required."
+                }, 400, allowedOrigin);
+            }
+
+            if (guardianConsent !== true) {
+
+                return jsonResponse({
+                    success: false,
+                    message: "Guardian consent is required."
+                }, 400, allowedOrigin);
+            }
+
+            if (gpsConsent !== true) {
+
+                return jsonResponse({
+                    success: false,
+                    message: "GPS consent is required."
+                }, 400, allowedOrigin);
+            }
+
+            // ----------------------------------
+            // Mandatory GPS validation
+            // ----------------------------------
+
+            if (
+                !location ||
+                !Number.isFinite(location.latitude) ||
+                !Number.isFinite(location.longitude) ||
+                !Number.isFinite(location.accuracy) ||
+                location.latitude < -90 ||
+                location.latitude > 90 ||
+                location.longitude < -180 ||
+                location.longitude > 180 ||
+                location.accuracy <= 0
+            ) {
+
+                return jsonResponse({
+                    success: false,
+                    message: "Valid GPS coordinates are required. Please enable location and try again."
+                }, 400, allowedOrigin);
+            }
+
+            const latitude = location.latitude;
+            const longitude = location.longitude;
+            const accuracy = location.accuracy;
+
+            // ----------------------------------
+            // Insert registration into D1
+            // ----------------------------------
+
+            const result = await env.DB.prepare(`
+                INSERT INTO registrations (
+                    scheme_name,
+                    guardian_name,
+                    phone,
+                    age_group,
+                    gender,
+                    district,
+                    address,
+                    education,
+                    data_consent,
+                    guardian_consent,
+                    gps_consent,
+                    latitude,
+                    longitude,
+                    accuracy
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+                schemeName,
+                guardianName.trim(),
+                phone.trim(),
+                ageGroup,
+                gender,
+                district.trim(),
+                safeAddress,
+                safeEducation,
+                1,
+                1,
+                1,
+                latitude,
+                longitude,
+                accuracy
+            ).run();
+
+            // ----------------------------------
+            // Success response
+            // ----------------------------------
+
+            return jsonResponse({
+
+                success: true,
+
+                message: "Registration submitted successfully.",
+
+                registrationId: result.meta.last_row_id
+
+            }, 200, allowedOrigin);
+
+        } catch (error) {
+
+            // Full error is available in Cloudflare Worker logs
+            console.error("Registration API error:", error);
+
+            return jsonResponse({
+
+                success: false,
+
+                message: "Server error. Please try again later."
+
+            }, 500, allowedOrigin);
+        }
     }
-
-  }
-
 };
