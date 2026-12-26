@@ -23,7 +23,7 @@ function jsonResponse(data, status, origin) {
 
 
 // =====================================
-// WORKER
+// CLOUDFLARE WORKER
 // =====================================
 
 export default {
@@ -40,13 +40,16 @@ export default {
     if (request.method === "OPTIONS") {
 
       return new Response(null, {
+
         status: 204,
+
         headers: {
           "Access-Control-Allow-Origin": allowedOrigin,
           "Access-Control-Allow-Methods": "POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type",
           "Vary": "Origin"
         }
+
       });
 
     }
@@ -85,7 +88,6 @@ export default {
         location
       } = data;
 
-
       // =================================
       // ALLOWED VALUES
       // =================================
@@ -113,9 +115,8 @@ export default {
         "Prefer not to say"
       ];
 
-
       // =================================
-      // VALIDATE
+      // VALIDATE TEXT
       // =================================
 
       const validText = (value, max) =>
@@ -145,7 +146,6 @@ export default {
 
       }
 
-
       // =================================
       // PHONE VALIDATION
       // =================================
@@ -162,7 +162,6 @@ export default {
         );
 
       }
-
 
       // =================================
       // CONSENT VALIDATION
@@ -181,9 +180,8 @@ export default {
 
       }
 
-
       // =================================
-      // GPS VALIDATION
+      // GPS OPTIONAL
       // =================================
 
       let latitude = null;
@@ -191,55 +189,42 @@ export default {
       let accuracy = null;
       let savedGpsConsent = 0;
 
-      if (gpsConsent === true) {
-
-        if (!location) {
-
-          return jsonResponse(
-            { error: "GPS விவரங்கள் கிடைக்கவில்லை." },
-            400,
-            allowedOrigin
-          );
-
-        }
+      if (
+        gpsConsent === true &&
+        location !== null &&
+        location !== undefined
+      ) {
 
         if (
 
-          typeof location.latitude !== "number" ||
-          typeof location.longitude !== "number" ||
-          typeof location.accuracy !== "number" ||
+          typeof location.latitude === "number" &&
+          typeof location.longitude === "number" &&
+          typeof location.accuracy === "number" &&
 
-          !Number.isFinite(location.latitude) ||
-          !Number.isFinite(location.longitude) ||
-          !Number.isFinite(location.accuracy) ||
+          Number.isFinite(location.latitude) &&
+          Number.isFinite(location.longitude) &&
+          Number.isFinite(location.accuracy) &&
 
-          location.latitude < -90 ||
-          location.latitude > 90 ||
+          location.latitude >= -90 &&
+          location.latitude <= 90 &&
 
-          location.longitude < -180 ||
-          location.longitude > 180 ||
+          location.longitude >= -180 &&
+          location.longitude <= 180 &&
 
-          location.accuracy < 0 ||
-          location.accuracy > 100000
+          location.accuracy >= 0 &&
+          location.accuracy <= 100000
 
         ) {
 
-          return jsonResponse(
-            { error: "சரியான GPS விவரங்களை வழங்கவும்." },
-            400,
-            allowedOrigin
-          );
+          latitude = location.latitude;
+          longitude = location.longitude;
+          accuracy = location.accuracy;
+
+          savedGpsConsent = 1;
 
         }
 
-        latitude = location.latitude;
-        longitude = location.longitude;
-        accuracy = location.accuracy;
-
-        savedGpsConsent = 1;
-
       }
-
 
       // =================================
       // DATABASE INSERT
@@ -289,7 +274,6 @@ export default {
 
       ).run();
 
-
       // =================================
       // SUCCESS
       // =================================
@@ -302,7 +286,7 @@ export default {
 
         gpsSaved: savedGpsConsent === 1,
 
-        message: "விசாரணை வெற்றிகரமாகப் பதிவு செய்யப்பட்டது."
+        message: "விசாரணை விவரங்கள் வெற்றிகரமாகச் சேமிக்கப்பட்டன."
 
       }, 201, allowedOrigin);
 
@@ -310,11 +294,11 @@ export default {
 
       console.error("Registration API error:", error);
 
-      return jsonResponse(
-        { error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்." },
-        500,
-        allowedOrigin
-      );
+      return jsonResponse({
+
+        error: "சர்வர் பிழை. பின்னர் முயற்சிக்கவும்."
+
+      }, 500, allowedOrigin);
 
     }
 
